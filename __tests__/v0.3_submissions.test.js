@@ -108,12 +108,40 @@ describe('v0.3 Submissions Router Endpoints', () => {
     expect(response.statusCode).toBe(200);
     expect(response.body.id).toBe(createdSubmissionId);
     expect(response.body.is_observer).toBe(true);
-    expect(response.body.subject_name).toBe('Ahmad Profile Updated');
+    expect(response.body.subject_name).toBe('Ahmad');
     // Dual keys: primary `result` and back-compat `results`
     expect(response.body).toHaveProperty('result');
     expect(response.body).toHaveProperty('results');
     expect(response.body).toHaveProperty('halfway_report');
     expect(response.body).toHaveProperty('next_tier');
+  });
+
+  it.each([true, false])('limits profile fields to the owner (anonymous: %s)', async anonymous => {
+    const owner = request.agent(app);
+    const { body } = await owner.post('/api/v0.3/submissions').send({
+      subject_name: 'Fulan Ujicoba', age: 30, birth_date: '1996-01-01',
+      is_anonymous: anonymous, is_observer: false
+    }).expect(201);
+    const path = '/api/v0.3/submissions/' + body.id;
+    const personal = await owner.get(path).expect(200);
+    expect(personal.headers['cache-control']).toContain('no-store');
+    expect(personal.body).not.toHaveProperty('report_owner_hash');
+    if (!anonymous) {
+      expect(personal.body).toMatchObject({ subject_name: 'Fulan Ujicoba', age: 30, birth_date: '1996-01-01' });
+    } else {
+      expect(personal.body).not.toHaveProperty('subject_name');
+      expect(personal.body).not.toHaveProperty('birth_date');
+      expect(personal.body).not.toHaveProperty('age');
+    }
+    for (const response of [
+      await owner.get(path + '/share').expect(200),
+      await request(app).get(path).set('Cookie', 'tb40_owner=invalid').expect(200)
+    ]) {
+      expect(response.body.subject_name).toBe(anonymous ? undefined : 'Fulan');
+      expect(response.body).not.toHaveProperty('age');
+      expect(response.body).not.toHaveProperty('birth_date');
+      expect(response.text).not.toContain('Ujicoba');
+    }
   });
 
   it('GET /api/v0.3/events/:eventId/submissions should return array of submissions for event', async () => {

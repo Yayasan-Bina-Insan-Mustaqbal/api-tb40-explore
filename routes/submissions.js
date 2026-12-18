@@ -1,4 +1,5 @@
 const express = require('express');
+const { createHash, randomBytes } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
@@ -11,6 +12,19 @@ const {
 } = require('../services/pocketbase');
 const { evaluateV3 } = require('../services/calculation_v3');
 
+const hashToken = token => createHash('sha256').update(token).digest('hex');
+
+function ownsReport(req, record) {
+  const token = req.cookies?.tb40_owner;
+  return typeof token === 'string' && hashToken(token) === record.report_owner_hash;
+}
+
+function reportName(record, owner = false) {
+  const name = typeof record.subject_name === 'string' && record.subject_name.trim();
+  if (record.is_anonymous || !name) return undefined;
+  return owner ? name : name.split(/\s+/)[0];
+}
+
 function organizationFields(expand) {
   const org = expand?.org_id;
   return { org_id: org?.code ?? null, org_name: org?.name ?? null };
@@ -19,6 +33,10 @@ function organizationFields(expand) {
 // Older completed records only stored default_scores, without named pillars.
 function reportResult(record, evaluation) {
   if (evaluation.result?.pillars_40 && !record.results?.pillars_40) return evaluation.result;
+  // Earlier results omitted the two inner levels of the structure diagram.
+  if (record.results && evaluation.result) {
+    return { ...evaluation.result, ...record.results };
+  }
   return record.results || evaluation.result;
 }
 
@@ -79,7 +97,9 @@ router.post('/submissions', checkFastTrackLimiter, async (req, res) => {
     
     const typeInfo = determineAssessmentType({ type, birth_date, age });
     
+    const token = randomBytes(32).toString('hex');
     const record = await createSubmission({
+      report_owner_hash: hashToken(token),
       type: typeInfo.type,
       status: 'incomplete',
       current_tier: 'tier_1',
@@ -95,6 +115,11 @@ router.post('/submissions', checkFastTrackLimiter, async (req, res) => {
       author_id
     });
 
+    res.cookie('tb40_owner', token, {
+      path: `${req.baseUrl}/submissions/${record.id}`,
+      httpOnly: true, sameSite: 'lax', secure: req.secure,
+      maxAge: 365 * 24 * 60 * 60 * 1000
+    });
     res.status(201).json({
       id: record.id,
       ...organizationFields(record.expand),
@@ -116,6 +141,8 @@ router.get('/submissions/:id', async (req, res) => {
   try {
     const record = await getSubmissionById(req.params.id);
     
+    const owner = ownsReport(req, record);
+    res.set('Cache-Control', 'private, no-store');
     // Generate evaluation & halfway report from saved answers
     const evalReq = {
       params: { version: 'v0.3', type: record.type },
@@ -123,7 +150,7 @@ router.get('/submissions/:id', async (req, res) => {
         answers: record.answers || {},
         is_anonymous: record.is_anonymous,
         is_observer: record.is_observer,
-        subject_name: record.subject_name
+        subject_name: reportName(record, owner)
       }
     };
     const evalResponse = evaluateV3(evalReq);
@@ -135,6 +162,12 @@ router.get('/submissions/:id', async (req, res) => {
       status: record.status,
       current_tier: record.current_tier,
       next_tier: evalResponse.next_tier,
+      created: record.created,
+      is_anonymous: record.is_anonymous,
+      is_observer: record.is_observer,
+      subject_name: reportName(record, owner),
+      age: owner && !record.is_anonymous && record.age > 0 ? record.age : undefined,
+      birth_date: owner && !record.is_anonymous ? record.birth_date || undefined : undefined,
       sequence_number: record.sequence_number || 1,
       answers: record.answers || {},
       completed_pillars_count: evalResponse.completed_pillars_count,
@@ -202,7 +235,7 @@ async function evaluateSubmission(req, res) {
         answers: updatedAnswers,
         is_anonymous: record.is_anonymous,
         is_observer: record.is_observer,
-        subject_name: record.subject_name,
+        subject_name: reportName(record, ownsReport(req, record)),
         request_precision: req.body.request_precision
       }
     };
@@ -261,7 +294,7 @@ router.patch('/submissions/:id/profile', async (req, res) => {
     });
 
     const updates = {
-      is_anonymous: false, // Completing profile removes anonymous flag
+      is_anonymous: record.is_anonymous && !subject_name?.trim(),
       type: typeInfo.type,
       subject_name: subject_name !== undefined ? subject_name : record.subject_name,
       birth_date: birth_date !== undefined ? birth_date : record.birth_date,
@@ -276,9 +309,9 @@ router.patch('/submissions/:id/profile', async (req, res) => {
       params: { version: 'v0.3', type: updates.type },
       body: {
         answers: record.answers || {},
-        is_anonymous: false,
+        is_anonymous: updates.is_anonymous,
         is_observer: updates.is_observer,
-        subject_name: updates.subject_name
+        subject_name: reportName(updates, subject_name !== undefined || ownsReport(req, record))
       }
     };
     const evalResponse = evaluateV3(evalReq);
@@ -292,7 +325,7 @@ router.patch('/submissions/:id/profile', async (req, res) => {
       type: updatedRecord.type,
       determined_by: typeInfo.determined_by,
       detected_age: typeInfo.detected_age,
-      subject_name: updatedRecord.subject_name,
+      subject_name: reportName(updatedRecord, subject_name !== undefined || ownsReport(req, record)),
       is_observer: updatedRecord.is_observer,
       status: evalResponse.status,
       next_tier: evalResponse.next_tier,
@@ -349,7 +382,7 @@ router.get('/submissions/:id/share', async (req, res) => {
         answers: record.answers || {},
         is_anonymous: record.is_anonymous,
         is_observer: record.is_observer,
-        subject_name: record.subject_name
+        subject_name: reportName(record)
       }
     };
     const evalResponse = evaluateV3(evalReq);
@@ -363,7 +396,7 @@ router.get('/submissions/:id/share', async (req, res) => {
       next_tier: evalResponse.next_tier,
       is_anonymous: record.is_anonymous,
       is_observer: record.is_observer,
-      subject_name: record.is_observer ? record.subject_name : undefined,
+      subject_name: reportName(record),
       result: reportResult(record, evalResponse),
       results: reportResult(record, evalResponse),
       halfway_report: evalResponse.halfway_report,
@@ -381,7 +414,7 @@ router.get('/events/:eventId/submissions', async (req, res) => {
     res.json({
       event_id: req.params.eventId,
       total_submissions: records.length,
-      submissions: records.map(({ expand, ...record }) => ({
+      submissions: records.map(({ expand, report_owner_hash, ...record }) => ({
         ...record,
         ...organizationFields(expand)
       }))

@@ -33,6 +33,7 @@ async function createSubmission(data) {
     org_id: org?.id || null,
     event_id: data.event_id || null,
     author_id: data.author_id || null,
+    report_owner_hash: data.report_owner_hash,
     is_anonymous: Boolean(data.is_anonymous),
     is_observer: Boolean(data.is_observer),
     subject_name: data.subject_name || null,

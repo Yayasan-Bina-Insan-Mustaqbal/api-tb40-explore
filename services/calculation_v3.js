@@ -581,6 +581,13 @@ function calculateInterimResults(tier1, tier2, tier3, type, showText = true, tie
     bakat_kekuatan: topSubgroups18,
     bakat_kelemahan: weakSubgroups18,
     ranked_subgroups_18: calculatedSubgroups18,
+    introvert_pct: tier1?.introvert ?? 50,
+    extrovert_pct: tier1?.extrovert ?? 50,
+    tier2_scores: {
+      karsa: Math.round(karsaPct * 100),
+      cipta: Math.round(ciptaPct * 100),
+      rasa: Math.round(rasaPct * 100)
+    },
     ranked_categories: sortedGroups,
     actual_categories: actualGroups,
     top_categories: topCategories,
