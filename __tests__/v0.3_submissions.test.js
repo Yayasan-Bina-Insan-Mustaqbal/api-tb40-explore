@@ -239,7 +239,7 @@ describe('v0.3 Submissions Router Endpoints', () => {
 });
 
 describe('v0.3 submission organizations', () => {
-  const org = { id: 'org000000000001', code: 'rumah-belajar-al-fitrah', name: 'Rumah Belajar Al Fitrah' };
+  const org = { id: 'org000000000001', code: 'rumah-belajar-al-fitrah', name: 'Rumah Belajar Al Fithrah' };
   const metadata = { org_id: org.code, org_name: org.name };
   const empty = { org_id: null, org_name: null };
   const record = {
