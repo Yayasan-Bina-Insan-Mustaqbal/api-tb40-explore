@@ -28,6 +28,7 @@ var indexRouter = require('./routes/index');
 var usersRouter = require('./routes/users');
 
 var app = express();
+app.set('trust proxy', 1); // di belakang nginx; tanpa ini rate limit menghitung semua pengunjung sebagai satu IP
 
 app.use(helmet({ crossOriginResourcePolicy: false })); // Allow cross-origin API requests
 app.use(cors()); // Allow CORS *
