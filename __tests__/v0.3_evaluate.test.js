@@ -199,3 +199,49 @@ describe('v0.3 Evaluation Engine & Personalization Tests', () => {
     expect(response.body.next_tier).toBe('tier_3');
   });
 });
+
+describe.each(['tb40', 'tb40anak'])('Precision rounds for %s', type => {
+  const params = { version: 'v0.3', type };
+  const answers = {
+    tier_1: { introvert: 60, extrovert: 40 },
+    tier_2: ['karsa', 'cipta', 'rasa'],
+    tier_3: Object.fromEntries(Array.from({ length: 18 }, (_, i) => [`sub_${i + 1}`, 70]))
+  };
+  const evaluate = tier_4 => evaluateV3({ params, body: { subject_name: 'Uji', answers: { ...answers, tier_4 } } });
+
+  it('covers each pillar exactly once and resumes within a partially completed subgroup', () => {
+    const saved = {};
+    expect(evaluate(undefined).result.pillars_40).toBeUndefined();
+    for (let round = 1; round <= 18; round++) {
+      const part = evaluate(saved);
+      expect(part).toMatchObject({
+        status: 'incomplete', next_tier: 'tier_4', current_part: round, total_parts: 18,
+        completed_pillars_count: Object.keys(saved).length, total_pillars_count: 40
+      });
+      expect(part.questions.length).toBeGreaterThan(0);
+      for (const [index, q] of part.questions.entries()) {
+        expect(saved[q.id]).toBeUndefined();
+        saved[q.id] = Number(q.pillar_no);
+        if (index === 0 && part.questions.length > 1) {
+          const resumed = evaluate(saved);
+          expect(resumed.current_part).toBe(round);
+          expect(resumed.questions).toEqual(part.questions.slice(1));
+        }
+      }
+    }
+    const done = evaluate(saved);
+    expect(done).toMatchObject({ status: 'complete', completed_pillars_count: 40, current_part: 18 });
+    expect(done.result.pillars_40).toHaveLength(40);
+    done.result.pillars_40.forEach((p, index) => {
+      expect(p.no).toBe(index + 1);
+      expect(p.score).toBe(saved[p.id]);
+      expect(p.name).toBeTruthy();
+    });
+  });
+
+  it('ignores unknown keys and accepts a zero response without counting it twice', () => {
+    const part = evaluate({ p_1: 0, 1: 0, unrelated: 80 });
+    expect(part.completed_pillars_count).toBe(1);
+    expect(() => evaluate({ p_1: 120 })).toThrow('Skor pilar');
+  });
+});

@@ -157,79 +157,60 @@ function evaluateV3(req) {
     return response;
   }
 
-  // Generate tier_4 questions if missing in schema (40 pillars)
-  if (!processedSchema.tiers.tier_4) {
-    processedSchema.tiers.tier_4 = {
-      id: "precision_40",
-      type: "range_slider",
-      title: "Presisi 40 Pilar Bakat",
-      description: "Evaluasi presisi penuh untuk 40 pilar bakat."
-    };
-  }
-  if (!processedSchema.tiers.tier_4.questions || processedSchema.tiers.tier_4.questions.length === 0) {
-    processedSchema.tiers.tier_4.questions = Array.from({ length: 40 }, (_, i) => {
-      const pNo = i + 1;
-      return {
-        id: `p_${pNo}`,
-        pillar_no: `${pNo}`,
-        text: `Seberapa kuat dorongan pilar bakat ke-${pNo} dalam aktivitasmu sehari-hari?`,
-        text_observer: `Seberapa kuat dorongan pilar bakat ke-${pNo} {{name}} dalam aktivitasnya sehari-hari?`
-      };
-    });
-  }
-
-  // Step 4: Tier 4 Check (Full 40 Precision Mode in 18 Rounds ordered by Sub-Group Strength)
-  const answeredPillarsCount = tier_4 ? Object.keys(tier_4).length : 0;
-
-  if (request_precision || (tier_4 && answeredPillarsCount < 40)) {
-    if (answeredPillarsCount < 40) {
-      const interim = calculateInterimResults(tier_1, tier_2, tier_3, type, false, tier_4);
-      const rankedSubgroups = interim?.ranked_subgroups_18 || [];
-      const currentRoundIndex = Math.min(17, Math.floor((answeredPillarsCount / 40) * 18));
-      const targetSubgroup = rankedSubgroups[currentRoundIndex] || { no: "1", name: "Penuntas Tugas", score: 50 };
-
-      const allTier4Questions = processedSchema.tiers.tier_4.questions || [];
-      let rawNextQuestions = allTier4Questions.filter(q => String(q.subgroup_no) === String(targetSubgroup.no));
-      if (!rawNextQuestions || rawNextQuestions.length === 0) {
-        const partSize = Math.ceil(40 / 18);
-        rawNextQuestions = allTier4Questions.slice(currentRoundIndex * partSize, (currentRoundIndex + 1) * partSize);
+  // Subgroups contain different numbers of pillars. Count completed groups,
+  // not a fraction of the answers, and resume a partially answered group.
+  const questions = processedSchema.tiers.tier_4.questions;
+  const pending = new Map();
+  let answeredPillarsCount = 0;
+  for (const question of questions) {
+    const value = tier_4?.[question.id] ?? tier_4?.[question.pillar_no];
+    if (value !== undefined) {
+      if (!Number.isFinite(value) || value < 0 || value > 100) {
+        throw new Error('Skor pilar harus berupa angka antara 0 dan 100.');
       }
-
-      const nextQuestions = rawNextQuestions.map(q => ({
-        ...q,
-        default_value: targetSubgroup.score
-      }));
-
-      const compPct = 80 + Math.round((answeredPillarsCount / 40) * 20);
-
-      response.status = 'incomplete';
-      response.next_tier = 'tier_4';
-      response.current_part = currentRoundIndex + 1;
-      response.total_parts = 18;
-      response.part_title = `Evaluasi Presisi Bakat (${targetSubgroup.name})`;
-      response.completed_pillars_count = answeredPillarsCount;
-      response.total_pillars_count = 40;
-      response.questions = nextQuestions;
-      response.range_labels = processedSchema.tiers.tier_4.range_labels;
-      response.halfway_report = {
-        completion_percentage: compPct,
-        completed_tiers: ['tier_1', 'tier_2', 'tier_3'],
-        pending_tiers: ['tier_4'],
-        missing_questions: ['tier_4'],
-        preliminary_results: interim
-      };
-      return response;
+      answeredPillarsCount++;
+      continue;
     }
+    const key = String(question.subgroup_no);
+    if (!pending.has(key)) pending.set(key, []);
+    pending.get(key).push(question);
   }
 
-  // Step 5: Final Evaluation Calculation (Tier 3 Standard Complete / Tier 4 Precision Complete)
-  const isPrecisionComplete = Boolean(tier_4 && answeredPillarsCount === 40);
+  const isPrecisionComplete = pending.size === 0;
+  if ((request_precision || tier_4) && !isPrecisionComplete) {
+    const interim = calculateInterimResults(tier_1, tier_2, tier_3, type, false, tier_4);
+    const groups = interim.ranked_subgroups_18;
+    const target = groups.find(group => pending.has(group.no));
+    if (!target) throw new Error('Subgrup pilar tidak ditemukan.');
+    response.next_tier = 'tier_4';
+    response.current_part = groups.length - pending.size + 1;
+    response.total_parts = groups.length;
+    response.part_title = `Evaluasi Presisi Bakat (${target.name})`;
+    response.completed_pillars_count = answeredPillarsCount;
+    response.total_pillars_count = questions.length;
+    response.questions = pending.get(target.no).map(q => ({ ...q, default_value: target.score }));
+    response.range_labels = processedSchema.tiers.tier_4.range_labels;
+    response.halfway_report = {
+      completion_percentage: 80 + Math.floor((answeredPillarsCount / questions.length) * 20),
+      completed_tiers: ['tier_1', 'tier_2', 'tier_3'],
+      pending_tiers: ['tier_4'],
+      missing_questions: ['tier_4'],
+      preliminary_results: interim
+    };
+    return response;
+  }
+
+  // A completed Tier 3 report is eligible for precision, not yet measured.
   const finalResults = calculateInterimResults(tier_1, tier_2, tier_3, type, true, tier_4); // Full SVG with text scores
 
   response.status = 'complete';
-  response.next_tier = isPrecisionComplete ? 'tier_4' : 'tier_4'; // Opt-in option for precision mode
-  response.current_part = 6;
-  response.total_parts = 6;
+  response.next_tier = isPrecisionComplete ? null : 'tier_4';
+  response.total_parts = isPrecisionComplete ? finalResults.ranked_subgroups_18.length : 6;
+  response.current_part = response.total_parts;
+  if (isPrecisionComplete) {
+    response.completed_pillars_count = answeredPillarsCount;
+    response.total_pillars_count = questions.length;
+  }
   response.result = finalResults;
   response.halfway_report = {
     completion_percentage: isPrecisionComplete ? 100 : 80,
@@ -386,6 +367,7 @@ function calculateInterimResults(tier1, tier2, tier3, type, showText = true, tie
   // Read calculation data for 40 pillars mapping
   const calcDataPath = path.join(__dirname, `../api/v0.1/${type}/calculation.json`);
   let answers40 = [];
+  const measuredPillars = [];
   if (fs.existsSync(calcDataPath)) {
     const calcData = JSON.parse(fs.readFileSync(calcDataPath, 'utf8'));
     const partsKey = (calcData.parts && calcData.parts[type]) ? type : 'tb40';
@@ -403,7 +385,13 @@ function calculateInterimResults(tier1, tier2, tier3, type, showText = true, tie
       const pIndex = parseInt(p.questionIndex);
       if (tier4 && (tier4[`p_${pIndex}`] !== undefined || tier4[pIndex] !== undefined)) {
         const directVal = tier4[`p_${pIndex}`] !== undefined ? tier4[`p_${pIndex}`] : tier4[pIndex];
-        return Math.min(99, Math.max(1, parseInt(directVal)));
+        // Question order differs from the natural pillar order in the SVG.
+        const score = Math.min(99, Math.max(1, parseInt(directVal, 10)));
+        measuredPillars.push({
+          id: `p_${pIndex}`, no: Number(p.pillar.no), name: p.data.nama, score,
+          color: getKekuatanAndColor(score).color
+        });
+        return score;
       }
 
       const parent18No = p.parents.find(parent => parent.group === "18")?.no || "1";
@@ -604,6 +592,7 @@ function calculateInterimResults(tier1, tier2, tier3, type, showText = true, tie
     svg_actual: svgActual,
     svg_ranked: svgRanked,
     svg: svgRanked,
+    ...(measuredPillars.length === 40 ? { pillars_40: measuredPillars.sort((a, b) => a.no - b.no) } : {}),
     default_scores: answers40
   };
 }

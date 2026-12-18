@@ -225,7 +225,9 @@ describe('v0.3 submission organizations', () => {
 
   it('changes the profile relation only for a recognized code', async () => {
     const profile = path + '/test/profile';
-    await request(app).patch(profile).send({ org_id: org.code }).expect(200);
+    const linked = await request(app).patch(profile).send({ org_id: org.code }).expect(200);
+    expect(linked.body).toMatchObject(metadata);
+    expect(submissions.update.mock.calls[0][2]).toEqual({ expand: 'org_id' });
     expect(submissions.update.mock.calls[0][1].org_id).toBe(org.id);
     organizations.getList.mockResolvedValue({ items: [] });
     await request(app).patch(profile).send({ org_id: 'unknown' }).expect(200);
@@ -236,6 +238,27 @@ describe('v0.3 submission organizations', () => {
     for (const [, data] of submissions.update.mock.calls.slice(1)) {
       expect(data).not.toHaveProperty('org_id');
     }
+  });
+
+  it('clears the profile organization only on explicit null', async () => {
+    submissions.update.mockResolvedValueOnce({ ...record, org_id: '', expand: {} });
+    const cleared = await request(app).patch(path + '/test/profile').send({ org_id: null }).expect(200);
+    expect(submissions.update.mock.calls[0][1].org_id).toBe('');
+    expect(cleared.body).toMatchObject(empty);
+  });
+
+  it('persists precision opt-in and keeps existing answers on resume', async () => {
+    const tier_3 = Object.fromEntries(Array.from({ length: 18 }, (_, i) => [`sub_${i + 1}`, 80]));
+    const answers = { tier_1: { introvert: 60, extrovert: 40 }, tier_2: ['karsa', 'cipta', 'rasa'], tier_3 };
+    submissions.getOne.mockResolvedValue({ ...record, subject_name: 'Uji', answers });
+    const start = await request(app).post(path + '/test/evaluate').send({ request_precision: true, answers: {} }).expect(200);
+    expect(start.body).toMatchObject({ current_part: 1, total_parts: 18 });
+    expect(submissions.update.mock.calls[0][1].answers.tier_4).toEqual({});
+    const tier_4 = Object.fromEntries(start.body.questions.map(q => [q.id, 60]));
+    submissions.getOne.mockResolvedValue({ ...record, subject_name: 'Uji', answers: { ...answers, tier_4 } });
+    const next = await request(app).post(path + '/test/evaluate').send({ request_precision: true, answers: {} }).expect(200);
+    expect(next.body.current_part).toBe(2);
+    expect(submissions.update.mock.calls[1][1].answers.tier_4).toEqual(tier_4);
   });
 
   it.each(['/test', '/test/share'])('expands organization on GET %s', async suffix => {

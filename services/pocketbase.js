@@ -75,13 +75,14 @@ async function getSubmissionById(id) {
 async function updateSubmissionProgress(id, { org_id, ...updates }) {
   const org = await findOrganization(org_id);
   // Omit the relation on missing or unknown codes to preserve the stored value.
-  if (org) updates.org_id = org.id;
+  if (org_id === null) updates.org_id = '';
+  else if (org) updates.org_id = org.id;
 
   try {
     const record = await pb.collection('submissions').update(id, {
       ...updates,
       updated: new Date().toISOString()
-    });
+    }, { expand: 'org_id' });
     return record;
   } catch (err) {
     if (inMemorySubmissions.has(id)) {
@@ -96,7 +97,7 @@ async function updateSubmissionProgress(id, { org_id, ...updates }) {
       const updated = {
         ...existing,
         ...updates,
-        expand: org ? { org_id: org } : existing.expand,
+        expand: org_id === null ? {} : org ? { org_id: org } : existing.expand,
         updated: new Date().toISOString()
       };
       inMemorySubmissions.set(id, updated);

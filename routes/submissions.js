@@ -15,6 +15,12 @@ function organizationFields(expand) {
   return { org_id: org?.code ?? null, org_name: org?.name ?? null };
 }
 
+// Older completed records only stored default_scores, without named pillars.
+function reportResult(record, evaluation) {
+  if (evaluation.result?.pillars_40 && !record.results?.pillars_40) return evaluation.result;
+  return record.results || evaluation.result;
+}
+
 // Dedicated rate limiter for fast-track anonymous submissions
 const fastTrackLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
@@ -130,6 +136,8 @@ router.get('/submissions/:id', async (req, res) => {
       next_tier: evalResponse.next_tier,
       sequence_number: record.sequence_number || 1,
       answers: record.answers || {},
+      completed_pillars_count: evalResponse.completed_pillars_count,
+      total_pillars_count: evalResponse.total_pillars_count,
       current_part: evalResponse.current_part,
       total_parts: evalResponse.total_parts,
       part_title: evalResponse.part_title,
@@ -138,7 +146,7 @@ router.get('/submissions/:id', async (req, res) => {
       saved: true,
       timestamp: record.updated || record.created,
       halfway_report: evalResponse.halfway_report,
-      result: record.results || evalResponse.result
+      result: reportResult(record, evalResponse)
     });
   } catch (err) {
     res.status(404).json({ error: err.message });
@@ -176,12 +184,17 @@ router.post('/submissions/:id/evaluate', async (req, res) => {
     };
     const evalResponse = evaluateV3(evalReq);
 
+    // An empty tier_4 marks opt-in before the first slider is answered.
+    if (req.body.request_precision && evalResponse.next_tier === 'tier_4') {
+      updatedAnswers.tier_4 ??= {};
+    }
+
     // Update PocketBase record
     const updatedRecord = await updateSubmissionProgress(req.params.id, {
-      org_id: req.body.org_id,
+      org_id: req.body.org_id ?? undefined,
       answers: updatedAnswers,
       status: evalResponse.status,
-      current_tier: evalResponse.next_tier,
+      current_tier: evalResponse.next_tier ?? record.current_tier,
       sequence_number: incomingSeq,
       results: evalResponse.result
     });
@@ -217,7 +230,7 @@ router.patch('/submissions/:id/profile', async (req, res) => {
     const { subject_name, birth_date, age, type, is_observer, org_id, event_id } = req.body;
 
     const typeInfo = determineAssessmentType({
-      type: type,
+      type: type || record.type,
       birth_date: birth_date !== undefined ? birth_date : record.birth_date,
       age: age !== undefined ? age : record.age,
       override_type: Boolean(type)
@@ -245,12 +258,13 @@ router.patch('/submissions/:id/profile', async (req, res) => {
       }
     };
     const evalResponse = evaluateV3(evalReq);
-    updates.current_tier = evalResponse.next_tier;
+    updates.current_tier = evalResponse.next_tier ?? record.current_tier;
 
     const updatedRecord = await updateSubmissionProgress(req.params.id, updates);
 
     res.json({
       id: updatedRecord.id,
+      ...organizationFields(updatedRecord.expand),
       type: updatedRecord.type,
       determined_by: typeInfo.determined_by,
       detected_age: typeInfo.detected_age,
@@ -280,7 +294,7 @@ router.patch('/submissions/:id/contact', async (req, res) => {
   try {
     const { email, phone } = req.body;
     const updatedRecord = await updateSubmissionProgress(req.params.id, {
-      org_id: req.body.org_id,
+      org_id: req.body.org_id ?? undefined,
       email,
       phone
     });
@@ -326,8 +340,8 @@ router.get('/submissions/:id/share', async (req, res) => {
       is_anonymous: record.is_anonymous,
       is_observer: record.is_observer,
       subject_name: record.is_observer ? record.subject_name : undefined,
-      result: record.results || evalResponse.result,
-      results: record.results || evalResponse.result,
+      result: reportResult(record, evalResponse),
+      results: reportResult(record, evalResponse),
       halfway_report: evalResponse.halfway_report,
       created: record.created
     });
