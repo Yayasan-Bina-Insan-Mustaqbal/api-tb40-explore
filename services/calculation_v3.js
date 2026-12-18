@@ -228,6 +228,8 @@ function evaluateV3(req) {
 
   response.status = 'complete';
   response.next_tier = isPrecisionComplete ? 'tier_4' : 'tier_4'; // Opt-in option for precision mode
+  response.current_part = 6;
+  response.total_parts = 6;
   response.result = finalResults;
   response.halfway_report = {
     completion_percentage: isPrecisionComplete ? 100 : 80,

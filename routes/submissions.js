@@ -69,7 +69,7 @@ router.post('/submissions', checkFastTrackLimiter, async (req, res) => {
     
     const record = await createSubmission({
       type: typeInfo.type,
-      status: is_anonymous ? 'complete' : 'incomplete',
+      status: 'incomplete',
       current_tier: 'tier_1',
       sequence_number: 1,
       answers: {},
@@ -120,8 +120,14 @@ router.get('/submissions/:id', async (req, res) => {
       type: record.type,
       status: record.status,
       current_tier: record.current_tier,
+      next_tier: evalResponse.next_tier,
       sequence_number: record.sequence_number || 1,
       answers: record.answers || {},
+      current_part: evalResponse.current_part,
+      total_parts: evalResponse.total_parts,
+      part_title: evalResponse.part_title,
+      questions: evalResponse.questions,
+      range_labels: evalResponse.range_labels,
       saved: true,
       timestamp: record.updated || record.created,
       halfway_report: evalResponse.halfway_report,
@@ -288,14 +294,31 @@ router.patch('/submissions/:id/contact', async (req, res) => {
 router.get('/submissions/:id/share', async (req, res) => {
   try {
     const record = await getSubmissionById(req.params.id);
+
+    // Re-run evaluateV3 for halfway_report on incomplete shares
+    const evalReq = {
+      params: { version: 'v0.3', type: record.type },
+      body: {
+        answers: record.answers || {},
+        is_anonymous: record.is_anonymous,
+        is_observer: record.is_observer,
+        subject_name: record.subject_name
+      }
+    };
+    const evalResponse = evaluateV3(evalReq);
+
     res.json({
       id: record.id,
       type: record.type,
       status: record.status,
+      current_tier: record.current_tier,
+      next_tier: evalResponse.next_tier,
       is_anonymous: record.is_anonymous,
       is_observer: record.is_observer,
       subject_name: record.is_observer ? record.subject_name : undefined,
-      results: record.results,
+      result: record.results || evalResponse.result,
+      results: record.results || evalResponse.result,
+      halfway_report: evalResponse.halfway_report,
       created: record.created
     });
   } catch (err) {
