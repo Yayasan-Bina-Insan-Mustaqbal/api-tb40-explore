@@ -170,6 +170,37 @@ describe('v0.3 Submissions Router Endpoints', () => {
     expect(t3p2.body.next_tier).toBeDefined();
   });
 
+  it('resumes 14 saved pillars at round nine, deduplicates concurrent saves and rejects stale edits', async () => {
+    const { body: session } = await request(app).post('/api/v0.3/submissions')
+      .send({ type: 'tb40', subject_name: 'Uji' }).expect(201);
+    const path = `/api/v0.3/submissions/${session.id}`;
+    const save = (sequence_number, answers) => request(app).post(path + '/evaluate')
+      .send({ sequence_number, request_precision: true, answers });
+    const answers = {
+      tier_1: { extrovert: 25, introvert: 75 },
+      tier_2: ['cipta', 'karsa', 'rasa'],
+      tier_3: { sub_1: 64, sub_10: 23, sub_11: 35, sub_12: 23, sub_13: 31, sub_14: 31, sub_15: 80, sub_16: 15, sub_17: 30, sub_18: 15, sub_2: 64, sub_3: 85, sub_4: 95, sub_5: 15, sub_6: 95, sub_7: 40, sub_8: 15, sub_9: 40 },
+      tier_4: { p_11: 95, p_13: 68, p_14: 80, p_16: 68, p_18: 68, p_25: 81, p_26: 95, p_29: 15, p_30: 63, p_34: 80, p_4: 81, p_40: 85, p_6: 20, p_8: 95 }
+    };
+    const first = await save(19, answers).expect(200);
+    expect(first.body).toMatchObject({ current_part: 9, completed_pillars_count: 14 });
+    expect(first.body.questions.map(q => q.id)).toEqual(['p_10', 'p_28', 'p_32']);
+    const round = { tier_4: { p_10: 0, p_28: 65, p_32: 80 } };
+    const results = await Promise.all([save(20, round), save(20, round)]);
+    for (const result of results) {
+      expect(result.status).toBe(200);
+      expect(result.body).toMatchObject({ saved: true, current_part: 10, completed_pillars_count: 17, sequence_number: 20 });
+    }
+    const replay = await save(19, round).expect(200);
+    expect(replay.body.sequence_number).toBe(20);
+    const changed = { tier_4: { p_10: 45 } };
+    const conflict = await save(20, changed).expect(409);
+    expect(conflict.body).toMatchObject({ saved: false, current_sequence: 20 });
+    await save(21, changed).expect(200);
+    const stored = await request(app).get(path).expect(200);
+    expect(stored.body.answers.tier_4).toEqual({ ...answers.tier_4, ...round.tier_4, p_10: 45 });
+  });
+
   it('GET /api/v0.3/submissions/:id after evaluate should expose next_tier matching evaluate response', async () => {
     const getRes = await request(app).get(`/api/v0.3/submissions/${createdSubmissionId}`);
     expect(getRes.statusCode).toBe(200);

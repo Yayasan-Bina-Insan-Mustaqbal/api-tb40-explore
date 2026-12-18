@@ -13,7 +13,7 @@ var YAML = require('yamljs');
 var winstonLogger = require('./utils/logger');
 var errorHandler = require('./middleware/errorHandler');
 
-const limiter = rateLimit({
+const createLimiter = () => rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: process.env.NODE_ENV === 'production' ? 100 : 2000, // limit each IP to 2000 requests in dev/test
   message: { error: 'Too many requests, please try again later.' },
@@ -35,7 +35,14 @@ app.use(cors()); // Allow CORS *
 app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
-app.use('/api/', limiter); // Apply rate limiting to API routes
+// Slider autosaves have their own per-IP budget so exhausting it cannot
+// also block loading the session, opening the report or starting a test.
+const limiter = createLimiter();
+const evaluationLimiter = createLimiter();
+app.use('/api/', (req, res, next) => {
+  const saving = req.method === 'POST' && /^\/v0\.3\/submissions\/[^/]+\/evaluate\/?$/i.test(req.path);
+  return (saving ? evaluationLimiter : limiter)(req, res, next);
+});
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.use('/', indexRouter);

@@ -1,4 +1,5 @@
 const express = require('express');
+const { isDeepStrictEqual } = require('node:util');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
 const winstonLogger = require('../utils/logger');
@@ -153,24 +154,47 @@ router.get('/submissions/:id', async (req, res) => {
   }
 });
 
-/* POST /api/v0.3/submissions/:id/evaluate - Debounced interaction step evaluate & save */
+// Serialize the read/check/write cycle per submission within this API process.
+// Different sessions still run concurrently.
+const pendingEvaluations = new Map();
 router.post('/submissions/:id/evaluate', async (req, res) => {
+  const id = req.params.id;
+  const previous = pendingEvaluations.get(id) || Promise.resolve();
+  const task = previous.then(() => evaluateSubmission(req, res));
+  pendingEvaluations.set(id, task);
+  try {
+    await task;
+  } finally {
+    if (pendingEvaluations.get(id) === task) pendingEvaluations.delete(id);
+  }
+});
+
+async function evaluateSubmission(req, res) {
   try {
     const record = await getSubmissionById(req.params.id);
-    const incomingSeq = req.body.sequence_number || ((record.sequence_number || 0) + 1);
-
-    // Optimistic Concurrency Control Check
-    if (incomingSeq < (record.sequence_number || 0)) {
-      return res.status(409).json({
-        error: 'Out of order interaction update ignored',
-        current_sequence: record.sequence_number
-      });
+    const currentSeq = record.sequence_number || 0;
+    const incomingSeq = req.body.sequence_number ?? currentSeq + 1;
+    if (!Number.isSafeInteger(incomingSeq) || incomingSeq < 1) {
+      return res.status(400).json({ error: 'Nomor urut penyimpanan tidak valid.' });
     }
 
-    const updatedAnswers = {
-      ...(record.answers || {}),
-      ...(req.body.answers || {})
-    };
+    const changes = req.body.answers || {};
+    const updatedAnswers = { ...record.answers, ...changes };
+    if (changes.tier_4) {
+      updatedAnswers.tier_4 = { ...record.answers?.tier_4, ...changes.tier_4 };
+    }
+
+    // Retries can arrive after the first response was lost. A duplicate
+    // acknowledges the persisted sequence without writing or advancing twice.
+    const duplicate = !!changes.tier_4 && req.body.org_id === undefined &&
+      isDeepStrictEqual(updatedAnswers, record.answers);
+    if (!duplicate && (incomingSeq < currentSeq || (changes.tier_4 && incomingSeq === currentSeq))) {
+      return res.status(409).json({
+        error: 'Out of order interaction update ignored',
+        saved: false,
+        current_sequence: currentSeq
+      });
+    }
 
     const evalReq = {
       params: { version: 'v0.3', type: record.type },
@@ -190,7 +214,7 @@ router.post('/submissions/:id/evaluate', async (req, res) => {
     }
 
     // Update PocketBase record
-    const updatedRecord = await updateSubmissionProgress(req.params.id, {
+    const updatedRecord = duplicate ? record : await updateSubmissionProgress(req.params.id, {
       org_id: req.body.org_id ?? undefined,
       answers: updatedAnswers,
       status: evalResponse.status,
@@ -205,7 +229,7 @@ router.post('/submissions/:id/evaluate', async (req, res) => {
       saved: true,
       status: evalResponse.status,
       next_tier: evalResponse.next_tier,
-      sequence_number: incomingSeq,
+      sequence_number: duplicate ? currentSeq : incomingSeq,
       current_part: evalResponse.current_part,
       total_parts: evalResponse.total_parts,
       part_title: evalResponse.part_title,
@@ -221,7 +245,7 @@ router.post('/submissions/:id/evaluate', async (req, res) => {
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
-});
+}
 
 /* PATCH /api/v0.3/submissions/:id/profile - Update submission profile data (name, age, type, observer mode) */
 router.patch('/submissions/:id/profile', async (req, res) => {
