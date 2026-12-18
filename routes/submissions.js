@@ -10,6 +10,11 @@ const {
 } = require('../services/pocketbase');
 const { evaluateV3 } = require('../services/calculation_v3');
 
+function organizationFields(expand) {
+  const org = expand?.org_id;
+  return { org_id: org?.code ?? null, org_name: org?.name ?? null };
+}
+
 // Dedicated rate limiter for fast-track anonymous submissions
 const fastTrackLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
@@ -85,6 +90,7 @@ router.post('/submissions', checkFastTrackLimiter, async (req, res) => {
 
     res.status(201).json({
       id: record.id,
+      ...organizationFields(record.expand),
       type: record.type,
       determined_by: typeInfo.determined_by,
       detected_age: typeInfo.detected_age,
@@ -117,6 +123,7 @@ router.get('/submissions/:id', async (req, res) => {
 
     res.json({
       id: record.id,
+      ...organizationFields(record.expand),
       type: record.type,
       status: record.status,
       current_tier: record.current_tier,
@@ -171,6 +178,7 @@ router.post('/submissions/:id/evaluate', async (req, res) => {
 
     // Update PocketBase record
     const updatedRecord = await updateSubmissionProgress(req.params.id, {
+      org_id: req.body.org_id,
       answers: updatedAnswers,
       status: evalResponse.status,
       current_tier: evalResponse.next_tier,
@@ -222,7 +230,7 @@ router.patch('/submissions/:id/profile', async (req, res) => {
       birth_date: birth_date !== undefined ? birth_date : record.birth_date,
       age: typeInfo.detected_age !== undefined ? typeInfo.detected_age : (age !== undefined ? age : record.age),
       is_observer: is_observer !== undefined ? Boolean(is_observer) : record.is_observer,
-      org_id: org_id !== undefined ? org_id : record.org_id,
+      org_id,
       event_id: event_id !== undefined ? event_id : record.event_id
     };
 
@@ -272,6 +280,7 @@ router.patch('/submissions/:id/contact', async (req, res) => {
   try {
     const { email, phone } = req.body;
     const updatedRecord = await updateSubmissionProgress(req.params.id, {
+      org_id: req.body.org_id,
       email,
       phone
     });
@@ -309,6 +318,7 @@ router.get('/submissions/:id/share', async (req, res) => {
 
     res.json({
       id: record.id,
+      ...organizationFields(record.expand),
       type: record.type,
       status: record.status,
       current_tier: record.current_tier,
@@ -333,7 +343,10 @@ router.get('/events/:eventId/submissions', async (req, res) => {
     res.json({
       event_id: req.params.eventId,
       total_submissions: records.length,
-      submissions: records
+      submissions: records.map(({ expand, ...record }) => ({
+        ...record,
+        ...organizationFields(expand)
+      }))
     });
   } catch (err) {
     res.status(400).json({ error: err.message });

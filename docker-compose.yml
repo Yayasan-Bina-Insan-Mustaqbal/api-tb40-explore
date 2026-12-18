@@ -5,7 +5,7 @@ services:
     image: ghcr.io/muchll/pocketbase:latest
     container_name: pocketbase-tb40
     restart: always
-    command: serve --http=0.0.0.0:8090
+    command: serve --http=0.0.0.0:8090 --dir=/pb_data --migrationsDir=/pb_migrations
     ports:
       - "8090:8090"
     volumes:

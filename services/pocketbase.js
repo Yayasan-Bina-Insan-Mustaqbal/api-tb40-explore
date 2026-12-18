@@ -9,10 +9,20 @@ pb.autoCancellation(false);
 
 // Memory fallback store for when PocketBase is unreachable (e.g. unit test mode)
 const inMemorySubmissions = new Map();
-const inMemoryEvents = new Map();
-const inMemoryOrgs = new Map();
+
+async function findOrganization(code) {
+  if (typeof code !== 'string' || !code.trim()) return null;
+
+  const { items } = await pb.collection('organizations').getList(1, 1, {
+    filter: pb.filter('code = {:code}', { code }),
+    fields: 'id,code,name',
+    skipTotal: true
+  });
+  return items[0] || null;
+}
 
 async function createSubmission(data) {
+  const org = await findOrganization(data.org_id);
   const payload = {
     type: data.type || 'tb40',
     status: data.status || 'incomplete',
@@ -20,7 +30,7 @@ async function createSubmission(data) {
     sequence_number: data.sequence_number || 1,
     answers: data.answers || {},
     results: data.results || null,
-    org_id: data.org_id || null,
+    org_id: org?.id || null,
     event_id: data.event_id || null,
     author_id: data.author_id || null,
     is_anonymous: Boolean(data.is_anonymous),
@@ -33,7 +43,7 @@ async function createSubmission(data) {
   };
 
   try {
-    const record = await pb.collection('submissions').create(payload);
+    const record = await pb.collection('submissions').create(payload, { expand: 'org_id' });
     return record;
   } catch (err) {
     winstonLogger.warn(`PocketBase connection unavailable, using in-memory store: ${err.message}`);
@@ -41,6 +51,7 @@ async function createSubmission(data) {
     const record = {
       id,
       ...payload,
+      expand: { org_id: org },
       created: new Date().toISOString(),
       updated: new Date().toISOString()
     };
@@ -51,7 +62,7 @@ async function createSubmission(data) {
 
 async function getSubmissionById(id) {
   try {
-    const record = await pb.collection('submissions').getOne(id);
+    const record = await pb.collection('submissions').getOne(id, { expand: 'org_id' });
     return record;
   } catch (err) {
     if (inMemorySubmissions.has(id)) {
@@ -61,7 +72,11 @@ async function getSubmissionById(id) {
   }
 }
 
-async function updateSubmissionProgress(id, updates) {
+async function updateSubmissionProgress(id, { org_id, ...updates }) {
+  const org = await findOrganization(org_id);
+  // Omit the relation on missing or unknown codes to preserve the stored value.
+  if (org) updates.org_id = org.id;
+
   try {
     const record = await pb.collection('submissions').update(id, {
       ...updates,
@@ -81,6 +96,7 @@ async function updateSubmissionProgress(id, updates) {
       const updated = {
         ...existing,
         ...updates,
+        expand: org ? { org_id: org } : existing.expand,
         updated: new Date().toISOString()
       };
       inMemorySubmissions.set(id, updated);
@@ -93,7 +109,8 @@ async function updateSubmissionProgress(id, updates) {
 async function listSubmissionsByEvent(eventId) {
   try {
     const records = await pb.collection('submissions').getFullList({
-      filter: `event_id = "${eventId}"`,
+      filter: pb.filter('event_id = {:eventId}', { eventId }),
+      expand: 'org_id',
       sort: '-created'
     });
     return records;

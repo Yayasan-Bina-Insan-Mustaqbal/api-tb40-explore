@@ -1,8 +1,12 @@
 const request = require('supertest');
 const app = require('../app');
+const { pb } = require('../services/pocketbase');
 
 describe('v0.3 Submissions Router Endpoints', () => {
   let createdSubmissionId = null;
+  // Exercise the in-memory fallback without ever contacting a PocketBase instance.
+  beforeAll(() => { jest.spyOn(pb, 'send').mockRejectedValue(new Error('Offline test')); });
+  afterAll(() => { jest.restoreAllMocks(); });
 
   it('POST /api/v0.3/submissions should create a submission and return unique ID & timestamp', async () => {
     const response = await request(app)
@@ -172,5 +176,82 @@ describe('v0.3 Submissions Router Endpoints', () => {
     expect(getRes.body.next_tier).toBeDefined();
     // After profile was updated (tier_1 answers only), next_tier should be tier_2
     expect(getRes.body.next_tier).toBe('tier_2');
+  });
+});
+
+describe('v0.3 submission organizations', () => {
+  const org = { id: 'org000000000001', code: 'rumah-belajar-al-fitrah', name: 'Rumah Belajar Al Fitrah' };
+  const metadata = { org_id: org.code, org_name: org.name };
+  const empty = { org_id: null, org_name: null };
+  const record = {
+    id: 'test', type: 'tb40', answers: {}, org_id: org.id, expand: { org_id: org }
+  };
+  const path = '/api/v0.3/submissions';
+  let organizations, submissions;
+
+  beforeEach(() => {
+    organizations = {
+      getList: jest.fn().mockResolvedValue({ items: [org] })
+    };
+    submissions = {
+      create: jest.fn(async data => data.org_id ? record : { ...data, id: 'legacy' }),
+      getOne: jest.fn().mockResolvedValue(record),
+      update: jest.fn(async (id, data) => ({ ...record, ...data })),
+      getFullList: jest.fn().mockResolvedValue([record, { id: 'legacy', org_id: '' }])
+    };
+    jest.spyOn(pb, 'collection').mockImplementation(name => ({ organizations, submissions })[name]);
+  });
+
+  afterEach(() => { jest.restoreAllMocks(); });
+
+  it('stores the relation ID and returns the public code and name on creation', async () => {
+    const response = await request(app).post(path).send({ org_id: org.code }).expect(201);
+    expect(organizations.getList).toHaveBeenCalledWith(1, 1, expect.objectContaining({
+      filter: pb.filter('code = {:code}', { code: org.code })
+    }));
+    expect(submissions.create).toHaveBeenCalledWith(
+      expect.objectContaining({ org_id: org.id }), { expand: 'org_id' }
+    );
+    expect(response.body).toMatchObject(metadata);
+  });
+
+  it.each([[{}, 0], [{ org_id: 'unknown' }, 1]])('accepts unlinked submissions %j', async (body, queries) => {
+    organizations.getList.mockResolvedValue({ items: [] });
+    const response = await request(app).post(path).send(body).expect(201);
+    expect(organizations.getList).toHaveBeenCalledTimes(queries);
+    expect(submissions.create.mock.calls[0][0].org_id).toBeNull();
+    expect(response.body).toMatchObject(empty);
+  });
+
+  it('changes the profile relation only for a recognized code', async () => {
+    const profile = path + '/test/profile';
+    await request(app).patch(profile).send({ org_id: org.code }).expect(200);
+    expect(submissions.update.mock.calls[0][1].org_id).toBe(org.id);
+    organizations.getList.mockResolvedValue({ items: [] });
+    await request(app).patch(profile).send({ org_id: 'unknown' }).expect(200);
+    await request(app).patch(profile).send({ age: 21 }).expect(200);
+    await request(app).patch(path + '/test/contact').send({ phone: '123' }).expect(200);
+    await request(app).post(path + '/test/evaluate').send({ answers: {} }).expect(200);
+    expect(organizations.getList).toHaveBeenCalledTimes(2);
+    for (const [, data] of submissions.update.mock.calls.slice(1)) {
+      expect(data).not.toHaveProperty('org_id');
+    }
+  });
+
+  it.each(['/test', '/test/share'])('expands organization on GET %s', async suffix => {
+    const response = await request(app).get(path + suffix).expect(200);
+    expect(submissions.getOne).toHaveBeenCalledWith('test', { expand: 'org_id' });
+    expect(response.body).toMatchObject(metadata);
+    expect(response.body).not.toHaveProperty('expand');
+    if (suffix.endsWith('/share')) expect(response.body).not.toHaveProperty('answers');
+  });
+
+  it('expands all participants together and hides internal organization IDs', async () => {
+    const response = await request(app).get('/api/v0.3/events/event1/submissions').expect(200);
+    expect(submissions.getFullList).toHaveBeenCalledTimes(1);
+    expect(submissions.getFullList).toHaveBeenCalledWith(expect.objectContaining({ expand: 'org_id' }));
+    expect(response.body.submissions).toMatchObject([metadata, empty]);
+    expect(response.body.submissions[0]).not.toHaveProperty('expand');
+    expect(organizations.getList).not.toHaveBeenCalled();
   });
 });

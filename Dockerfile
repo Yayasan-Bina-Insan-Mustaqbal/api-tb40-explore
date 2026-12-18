@@ -1,11 +1,12 @@
-FROM node:18-alpine
+ARG NODE_IMAGE=node:22-alpine
+FROM ${NODE_IMAGE}
 
 # Create app directory
 WORKDIR /usr/src/app
 
 # Install app dependencies
 COPY package*.json ./
-RUN npm install --omit=dev
+RUN npm ci --omit=dev --no-audit --no-fund
 
 # Bundle app source
 COPY . .
@@ -18,4 +19,4 @@ USER node
 
 EXPOSE 4040
 
-CMD [ "npm", "start" ]
+CMD [ "node", "./bin/www" ]
