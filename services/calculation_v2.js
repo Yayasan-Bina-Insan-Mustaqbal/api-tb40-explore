@@ -43,9 +43,9 @@ function evaluateV2(req) {
   // tier_2 is an ordered array, e.g., ['karsa', 'cipta', 'rasa']
   const tier2ScoreMap = {};
   if (tier_2.length === 3) {
-    tier2ScoreMap[tier_2[0]] = 0.70; // 1st
-    tier2ScoreMap[tier_2[1]] = 0.50; // 2nd
-    tier2ScoreMap[tier_2[2]] = 0.30; // 3rd
+    tier2ScoreMap[tier_2[0]] = 0.50; // 1st
+    tier2ScoreMap[tier_2[1]] = 0.33; // 2nd
+    tier2ScoreMap[tier_2[2]] = 0.17; // 3rd
   }
 
   const karsaPct = tier2ScoreMap['karsa'] || 0;

@@ -52,8 +52,9 @@ describe('v0.2 Short Version Assessment API', () => {
     expect(response.body.result.ranked_categories.length).toBe(6);
     expect(response.body.result.default_scores.length).toBe(40);
 
-    // Pekerja Keras (introvert * karsa) should be 0.7 * 0.7 = 0.49 (Rank 1 -> 90)
+    // Pekerja Keras (introvert * karsa) = 0.7 * 0.5 = 0.35 (Rank 1 -> 90)
     expect(response.body.result.ranked_categories[0].id).toBe('bekerja_keras');
+    expect(response.body.result.ranked_categories[0].score).toBeCloseTo(0.35, 5);
     // Check if some score is 90
     expect(response.body.result.default_scores.includes(90)).toBe(true);
   });

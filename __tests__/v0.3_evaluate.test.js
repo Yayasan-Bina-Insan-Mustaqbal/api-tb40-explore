@@ -1,6 +1,6 @@
 const request = require('supertest');
 const app = require('../app');
-const { evaluateV3, processSchemaForUser } = require('../services/calculation_v3');
+const { evaluateV3, processSchemaForUser, calculateInterimResults, EGO_ORDER_WEIGHTS } = require('../services/calculation_v3');
 
 describe('v0.3 Evaluation Engine & Personalization Tests', () => {
   it('should interpolate {{name}} with subject_name when in observer mode', () => {
@@ -174,6 +174,42 @@ describe('v0.3 Evaluation Engine & Personalization Tests', () => {
     expect(result.current_part).toBe(1);
     expect(result.total_parts).toBe(18);
     expect(result.halfway_report.completion_percentage).toBe(80);
+  });
+
+  it('uses chart ego order weights 0.50 / 0.33 / 0.17 summing to 1.00', () => {
+    expect(EGO_ORDER_WEIGHTS).toEqual([0.50, 0.33, 0.17]);
+    expect(EGO_ORDER_WEIGHTS.reduce((sum, w) => sum + w, 0)).toBeCloseTo(1.00, 10);
+
+    const result = calculateInterimResults(
+      { introvert: 15, extrovert: 85 },
+      ['karsa', 'cipta', 'rasa'],
+      null,
+      'tb40'
+    );
+    expect(result.tier2_scores).toEqual({ karsa: 50, cipta: 33, rasa: 17 });
+    const tegas = result.ranked_categories.find(g => g.id === 'mempengaruhi');
+    expect(tegas.raw_score * 100).toBeCloseTo(42.5, 5);
+  });
+
+  it('keeps zero tier_1 values as zero and preserves defaults when data is missing', () => {
+    const withZero = calculateInterimResults(
+      { introvert: 0, extrovert: 100 },
+      ['karsa', 'cipta', 'rasa'],
+      null,
+      'tb40'
+    );
+    expect(withZero.ranked_categories.find(g => g.id === 'bekerja_keras').raw_score).toBe(0);
+    expect(withZero.ranked_categories.find(g => g.id === 'bekerja_keras').score).toBe(15);
+    expect(withZero.ranked_categories.find(g => g.id === 'mempengaruhi').raw_score).toBeCloseTo(0.5, 5);
+
+    const defaultTier2 = calculateInterimResults({ introvert: 50, extrovert: 50 }, null, null, 'tb40');
+    expect(defaultTier2.tier2_scores).toEqual({ karsa: 50, cipta: 50, rasa: 50 });
+    defaultTier2.ranked_categories.forEach(g => expect(g.raw_score).toBeCloseTo(0.25, 5));
+
+    const defaultTier1 = calculateInterimResults(null, null, null, 'tb40');
+    expect(defaultTier1.introvert_pct).toBe(50);
+    expect(defaultTier1.extrovert_pct).toBe(50);
+    defaultTier1.ranked_categories.forEach(g => expect(g.raw_score).toBeCloseTo(0.25, 5));
   });
 
   it('GET /api/v0.3/tb40/schema should return v0.3 schema', async () => {

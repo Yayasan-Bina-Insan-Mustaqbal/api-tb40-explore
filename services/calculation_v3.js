@@ -223,24 +223,27 @@ function evaluateV3(req) {
   return response;
 }
 
+// Chart Flutter/web: bobot urutan ego 50/33/17 (total 1,00), disamakan 19 Des 2026.
+const EGO_ORDER_WEIGHTS = [0.50, 0.33, 0.17];
+
 function calculateInterimResults(tier1, tier2, tier3, type, showText = true, tier4 = null) {
-  const introPct = ((tier1 && tier1.introvert) || 50) / 100;
-  const extroPct = ((tier1 && tier1.extrovert) || 50) / 100;
+  const introPct = (tier1?.introvert ?? 50) / 100;
+  const extroPct = (tier1?.extrovert ?? 50) / 100;
 
   const tier2ScoreMap = {};
   if (Array.isArray(tier2) && tier2.length === 3) {
-    tier2ScoreMap[tier2[0]] = 0.70;
-    tier2ScoreMap[tier2[1]] = 0.50;
-    tier2ScoreMap[tier2[2]] = 0.30;
+    tier2ScoreMap[tier2[0]] = EGO_ORDER_WEIGHTS[0];
+    tier2ScoreMap[tier2[1]] = EGO_ORDER_WEIGHTS[1];
+    tier2ScoreMap[tier2[2]] = EGO_ORDER_WEIGHTS[2];
   } else {
     tier2ScoreMap['karsa'] = 0.50;
     tier2ScoreMap['cipta'] = 0.50;
     tier2ScoreMap['rasa'] = 0.50;
   }
 
-  const karsaPct = tier2ScoreMap['karsa'] || 0.50;
-  const ciptaPct = tier2ScoreMap['cipta'] || 0.50;
-  const rasaPct = tier2ScoreMap['rasa'] || 0.50;
+  const karsaPct = tier2ScoreMap['karsa'] ?? 0.50;
+  const ciptaPct = tier2ScoreMap['cipta'] ?? 0.50;
+  const rasaPct = tier2ScoreMap['rasa'] ?? 0.50;
 
   const rawGroups = [
     { no: "1", id: "bekerja_keras", name: "Pekerja Keras", score: introPct * karsaPct },
@@ -629,5 +632,7 @@ function generatePreliminarySVG(scaledGroups, panggilan, showText = true, mode =
 
 module.exports = {
   evaluateV3,
-  processSchemaForUser
+  processSchemaForUser,
+  calculateInterimResults,
+  EGO_ORDER_WEIGHTS
 };
